@@ -1,43 +1,129 @@
 import { BrandContent, VisualContent } from '../context/BrandContext';
 
+const API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
+
+// Functie om audio te transcriberen met de Whisper API
+export const transcribeAudio = async (audioFile: File): Promise<string> => {
+  const formData = new FormData();
+  formData.append('file', audioFile);
+  formData.append('model', 'whisper-1');
+
+  try {
+    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${API_KEY}`,
+      },
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Fout bij het transcriberen van audio: ${errorData.error.message}`);
+    }
+
+    const data = await response.json();
+    return data.text;
+  } catch (error) {
+    console.error('Fout in transcribeAudio:', error);
+    return ''; // Geef een lege string terug bij een fout
+  }
+};
+
+
 // Functie om tekstuele content te genereren
-export const generateTextContent = async (userInput: string): Promise<BrandContent> => {
-  console.log("Tekst generatie gestart voor:", userInput);
-  
-  return new Promise(resolve => {
-    setTimeout(() => {
-      resolve({
-        coreValues: ["Innovatie", "Gemeenschap", "Creativiteit"],
-        brandStory: "Ons merk is geboren uit het idee om creatieve geesten samen te brengen en de wereld te inspireren met vernieuwende oplossingen.",
-        missionVision: "Onze missie is om ontdekkingen voor iedereen toegankelijk te maken. Onze visie is een wereld waarin elk idee een kans krijgt.",
-        toneOfVoice: "Inspirerend, toegankelijk en een tikje rebels. We spreken je aan als een creatieve partner."
-      });
-    }, 2000); // Simuleer 2 seconden laadtijd
-  });
+export const generateTextContent = async (userInput: string): Promise<BrandContent | null> => {
+  const prompt = `Analyseer de volgende bedrijfsomschrijving: "${userInput}". Genereer een merkidentiteit. Retourneer ALLEEN een valide JSON-object met deze structuur: {"coreValues": ["waarde 1", "waarde 2", "waarde 3"],"brandStory": "Jouw merkverhaal...","missionVision": "Jouw missie en visie...","toneOfVoice": "De tone of voice..."}`;
+
+  try {
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4-turbo',
+        messages: [{ role: 'user', content: prompt }],
+        response_format: { type: 'json_object' },
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error('Fout bij het genereren van tekstuele content');
+    }
+
+    const data = await response.json();
+    const content = data.choices[0].message.content;
+    return JSON.parse(content) as BrandContent;
+  } catch (error) {
+    console.error('Fout in generateTextContent:', error);
+    return null;
+  }
 };
 
 // Functie om visuele content te genereren
-export const generateVisualContent = async (userInput: string): Promise<VisualContent> => {
-  console.log("Visuele generatie gestart voor:", userInput);
-  
-  return new Promise(resolve => {
-    setTimeout(() => {
-      resolve({
-        logoUrl: "https://placehold.co/300x200/A8A6FF/000000?text=brand.me",
-        colorPalette: ["#000000", "#FFFFFF", "#A8A6FF", "#F5F5F5", "#C0C0C0"],
-        typography: {
-          headingFont: "Inter",
-          bodyFont: "Inter"
+export const generateVisualContent = async (userInput: string, textContent: BrandContent): Promise<VisualContent | null> => {
+  try {
+    // Genereer het logo
+    const logoPrompt = `Modern, minimalistisch logo voor een bedrijf. De kernwaarden zijn ${textContent.coreValues.join(', ')}. Stijl: plat, vector, grafisch ontwerp, op een witte achtergrond. Gebruik de accentkleur #A8A6FF. Bedrijfsomschrijving: ${userInput}`;
+    const logoResponse = await fetch('https://api.openai.com/v1/images/generations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: 'dall-e-3',
+        prompt: logoPrompt,
+        n: 1,
+        size: '1024x1024',
+      }),
+    });
+    if (!logoResponse.ok) throw new Error('Fout bij het genereren van het logo');
+    const logoData = await logoResponse.json();
+    const logoUrl = logoData.data[0].url;
+
+    // Genereer de moodboard afbeeldingen
+    const moodboardPrompts = [
+      `Een sfeerbeeld dat het gevoel van '${textContent.coreValues[0]}' uitstraalt voor een bedrijf met de omschrijving '${userInput}'. Fotorealistisch, hoge kwaliteit.`,
+      `Een abstracte, minimalistische visualisatie van het concept '${textContent.coreValues[1]}' in de context van '${userInput}'.`,
+      `Een lifestyle foto die de tone of voice '${textContent.toneOfVoice}' weerspiegelt.`,
+      `Een productfoto in een setting die past bij de merkidentiteit met kernwaarden ${textContent.coreValues.join(', ')}.`,
+    ];
+
+    const moodboardPromises = moodboardPrompts.map(prompt =>
+      fetch('https://api.openai.com/v1/images/generations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${API_KEY}`,
         },
-        moodboardUrls: [
-          "https://placehold.co/400x400/EAEAEA/333333?text=Sfeerbeeld+1",
-          "https://placehold.co/400x400/D4D4D4/333333?text=Sfeerbeeld+2",
-          "https://placehold.co/400x400/C0C0C0/333333?text=Sfeerbeeld+3",
-          "https://placehold.co/400x400/ACACAC/333333?text=Sfeerbeeld+4",
-        ]
-      });
-    }, 3000); // Simuleer 3 seconden laadtijd
-  });
+        body: JSON.stringify({
+          model: 'dall-e-3',
+          prompt,
+          n: 1,
+          size: '1024x1024',
+        }),
+      }).then(res => res.json())
+    );
+
+    const moodboardResults = await Promise.all(moodboardPromises);
+    const moodboardUrls = moodboardResults.map(result => result.data[0].url);
+
+    return {
+      logoUrl,
+      colorPalette: ["#000000", "#FFFFFF", "#A8A6FF", "#F5F5F5", "#C0C0C0"],
+      typography: {
+        headingFont: "Inter",
+        bodyFont: "Inter"
+      },
+      moodboardUrls,
+    };
+  } catch (error) {
+    console.error('Fout in generateVisualContent:', error);
+    return null;
+  }
 };
 
 // Functie om nieuwe elementen te genereren bij bewerking
@@ -74,3 +160,4 @@ export const generateEditOptions = async (element: string, currentContent: any):
     }, 1500);
   });
 };
+

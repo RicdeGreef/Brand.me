@@ -1,25 +1,74 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useBrand } from '../context/BrandContext';
-import { generateTextContent, generateVisualContent } from '../utils/aiUtils';
+import { generateTextContent, generateVisualContent, transcribeAudio } from '../utils/aiUtils';
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
-import { Mic, Upload, Sparkles } from 'lucide-react';
+import { Mic, Upload, Sparkles, PenTool } from 'lucide-react';
 
 const InputScreen: React.FC = () => {
-  const { state, setUserInput, setAudioFile, setUploadedFile, setCurrentStep, setBrandContent, setVisualContent, setIsLoading } = useBrand();
+  const { state, setUserInput, setUploadedFile, setCurrentStep, setBrandContent, setVisualContent, setIsLoading } = useBrand();
   const [isRecording, setIsRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setUserInput(e.target.value);
   };
 
-  const handleVoiceRecord = () => {
-    setIsRecording(!isRecording);
-    if (!isRecording) {
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      mediaRecorderRef.current.ondataavailable = (event) => {
+        audioChunksRef.current.push(event.data);
+      };
+
+      mediaRecorderRef.current.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const audioFile = new File([audioBlob], "opname.webm", { type: 'audio/webm' });
+        
+        // Stuur audio naar de transcriptie API
+        try {
+          // Toon een tijdelijke indicatie in het tekstveld
+          const originalText = state.userInput;
+          setUserInput(originalText + (originalText ? ' ' : '') + 'Audio transcriberen...');
+
+          const transcribedText = await transcribeAudio(audioFile);
+          
+          // Vervang de indicatie met de daadwerkelijke tekst
+          setUserInput(originalText + (originalText ? ' ' : '') + transcribedText);
+        } catch (error) {
+          console.error("Fout bij transcriberen:", error);
+          // Herstel de oorspronkelijke tekst bij een fout
+          setUserInput(state.userInput.replace('Audio transcriberen...', ''));
+        }
+      };
+
+      mediaRecorderRef.current.start();
+      setIsRecording(true);
       console.log("Spraakopname gestart");
-    } else {
+
+    } catch (err) {
+      console.error("Fout bij het opvragen van microfoontoegang:", err);
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
       console.log("Spraakopname gestopt");
+    }
+  };
+
+  const handleVoiceRecord = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
     }
   };
 
@@ -32,7 +81,7 @@ const InputScreen: React.FC = () => {
   };
 
   const handleGenerate = async () => {
-    if (!state.userInput.trim() && !state.uploadedFile && !state.audioFile) {
+    if (!state.userInput.trim() && !state.uploadedFile) {
       return;
     }
 
@@ -40,23 +89,34 @@ const InputScreen: React.FC = () => {
     setCurrentStep('loading');
 
     try {
-      // Generate both text and visual content
-      const [textContent, visualContent] = await Promise.all([
-        generateTextContent(state.userInput),
-        generateVisualContent(state.userInput)
-      ]);
+      // Stap 1: Genereer eerst de tekstuele content
+      const textContent = await generateTextContent(state.userInput);
 
+      if (!textContent) {
+        throw new Error("Het genereren van de tekstuele content is mislukt.");
+      }
+      
       setBrandContent(textContent);
+
+      // Stap 2: Gebruik de tekstuele content om de visuele content te genereren
+      const visualContent = await generateVisualContent(state.userInput, textContent);
+      
+      if (!visualContent) {
+        throw new Error("Het genereren van de visuele content is mislukt.");
+      }
+
       setVisualContent(visualContent);
       setCurrentStep('results');
     } catch (error) {
       console.error("Fout bij het genereren van content:", error);
+      // Optioneel: toon een foutmelding aan de gebruiker
+      setCurrentStep('input'); // Zet terug naar het inputscherm bij een fout
     } finally {
       setIsLoading(false);
     }
   };
 
-  const isInputValid = state.userInput.trim() || state.uploadedFile || state.audioFile;
+  const isInputValid = state.userInput.trim() || state.uploadedFile;
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-6">
@@ -99,7 +159,7 @@ const InputScreen: React.FC = () => {
                 variant="outline"
                 size="lg"
                 onClick={handleVoiceRecord}
-                className={`flex-1 h-14 ${isRecording ? 'bg-red-50 border-red-200 text-red-600' : ''}`}
+                className={`flex-1 h-14 ${isRecording ? 'bg-red-500/10 border-red-500/20 text-red-500' : ''}`}
               >
                 <Mic className={`w-5 h-5 mr-2 ${isRecording ? 'animate-pulse' : ''}`} />
                 {isRecording ? 'Stop opname' : 'Spraakopname'}
@@ -174,7 +234,7 @@ const InputScreen: React.FC = () => {
           
           <div className="text-center">
             <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center mx-auto mb-4">
-              <Mic className="w-6 h-6 text-primary" />
+              <PenTool className="w-6 h-6 text-primary" />
             </div>
             <h3 className="font-semibold text-foreground mb-2">Compleet Pakket</h3>
             <p className="text-muted-foreground text-sm">
@@ -188,3 +248,4 @@ const InputScreen: React.FC = () => {
 };
 
 export default InputScreen;
+
